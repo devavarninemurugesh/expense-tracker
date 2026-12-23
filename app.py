@@ -1,94 +1,112 @@
 
-from flask import Flask, request, redirect, render_template_string
+import os
+import sqlite3
+from flask import Flask, request, redirect, render_template, url_for
 
 app = Flask(__name__)
 
-# Store expenses temporarily
-expenses = []
+DB_PATH = os.environ.get("DB_PATH", "expenses.db")
 
-# Main application page
-@app.route("/", methods=["GET", "POST"])
+
+def get_db():
+    folder = os.path.dirname(DB_PATH)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with get_db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                amount REAL NOT NULL,
+                category TEXT NOT NULL
+            )
+        """)
+
+
+@app.route("/")
 def home():
+    with get_db() as conn:
+        expenses = conn.execute(
+            "SELECT * FROM expenses ORDER BY id DESC"
+        ).fetchall()
 
-    if request.method == "POST":
+        total = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM expenses"
+        ).fetchone()[0]
 
-        title = request.form.get("title")
-        amount = request.form.get("amount")
-        category = request.form.get("category")
+        count = conn.execute(
+            "SELECT COUNT(*) FROM expenses"
+        ).fetchone()[0]
 
-        if title and amount and category:
-            try:
-                amount = float(amount)
-
-                if amount > 0:
-                    expenses.append({
-                        "title": title,
-                        "amount": amount,
-                        "category": category
-                    })
-            except ValueError:
-                pass
-
-        return redirect("/")
-
-    total = sum(expense["amount"] for expense in expenses)
-
-    html = """
-    <html>
-    <head>
-        <title>Expense Tracker</title>
-    </head>
-
-    <body style="font-family: Arial; margin: 40px;">
-
-        <h1>My Expense Tracker</h1>
-
-        <h2>Add New Expense</h2>
-
-        <form method="POST">
-
-            <input type="text" name="title"
-                   placeholder="Expense name" required>
-
-            <input type="number" name="amount"
-                   placeholder="Amount" min="0.01"
-                   step="0.01" required>
-
-            <select name="category" required>
-                <option value="Food">Food</option>
-                <option value="Travel">Travel</option>
-                <option value="Shopping">Shopping</option>
-                <option value="Other">Other</option>
-            </select>
-
-            <button type="submit">Add Expense</button>
-
-        </form>
-
-        <h2>Total Expenses: Rs. {{ total }}</h2>
-
-        <h2>Expense History</h2>
-
-        <ul>
-        {% for expense in expenses %}
-            <li>
-                {{ expense.title }} -
-                Rs. {{ "%.2f"|format(expense.amount) }} -
-                {{ expense.category }}
-            </li>
-        {% endfor %}
-        </ul>
-
-    </body>
-    </html>
-    """
-
-    return render_template_string(
-        html,
+    return render_template(
+        "index.html",
         expenses=expenses,
-        total=total
+        total=total,
+        count=count
     )
 
 
+@app.route("/add", methods=["POST"])
+def add_expense():
+    title = request.form.get("title", "").strip()
+    category = request.form.get("category", "").strip()
+
+    try:
+        amount = float(request.form.get("amount", 0))
+    except ValueError:
+        return redirect(url_for("home"))
+
+    if title and category and amount > 0:
+        with get_db() as conn:
+            conn.execute(
+                """INSERT INTO expenses (title, amount, category)
+                   VALUES (?, ?, ?)""",
+                (title, amount, category)
+            )
+
+    return redirect(url_for("home"))
+
+
+@app.route("/edit/<int:expense_id>", methods=["POST"])
+def edit_expense(expense_id):
+    title = request.form.get("title", "").strip()
+    category = request.form.get("category", "").strip()
+
+    try:
+        amount = float(request.form.get("amount", 0))
+    except ValueError:
+        return redirect(url_for("home"))
+
+    if title and category and amount > 0:
+        with get_db() as conn:
+            conn.execute(
+                """UPDATE expenses
+                   SET title = ?, amount = ?, category = ?
+                   WHERE id = ?""",
+                (title, amount, category, expense_id)
+            )
+
+    return redirect(url_for("home"))
+
+
+@app.route("/delete/<int:expense_id>", methods=["POST"])
+def delete_expense(expense_id):
+    with get_db() as conn:
+        conn.execute(
+            "DELETE FROM expenses WHERE id = ?",
+            (expense_id,)
+        )
+
+    return redirect(url_for("home"))
+
+
 if __name__ == "__main__":
+    init_db()
     app.run(host="0.0.0.0", port=5000)

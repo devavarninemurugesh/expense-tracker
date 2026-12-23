@@ -9,6 +9,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Store database in the mounted volume location
+ENV DB_PATH=/data/expenses.db
+
 EXPOSE 5000
 
 CMD ["python", "app.py"]
